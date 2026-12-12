@@ -1,0 +1,4 @@
+Tier M (480x480) | threads=4 | hours=6 | steps=654
+verification: PASSED (max_err = 0.000e+00, c150_s=230400, c150_p=230400)
+T_serial = 0.514000 s | T_omp = 0.154000 s | Speedup = 3.34x | Eff = 0.83 | Karp-Flatt e = 0.0661
+CSV_OMP,M,4,480,0.514000,0.154000,3.338,0.834,0.0661

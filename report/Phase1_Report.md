@@ -43,29 +43,51 @@
 
 ## A1.3 Verified Serial Baseline & Methodology (Owner: Member 3)
 ### Platform & Compiler Specifications
-[PASTE BENCHMARK MACHINE ./scripts/get_specs.sh OUTPUT HERE]
+- **Host / Owner:** PC (Abdullah Shafiq — Member 3, `f2023266460`, 2026-12-13)
+- **OS / Kernel:** MINGW64_NT-10.0-26300 3.6.12-50c44b7c.x86_64 x86_64
+- **Logical Processors:** 12
+- **Compiler:** gcc.exe (Rev7, Built by MSYS2 project) 16.2.0
+- **OpenMP Spec:** 202111
+- **L1 Cache Line:** 64 bytes
 
 ### Measurement Methodology
 - **Timed Region:** Strictly the time-stepping compute loop and hourly reductions (excluding `malloc` and synthetic initialization).
 - **Timer & Resolution:** Wall-clock `omp_get_wtime()` (~10^-7 s resolution).
 - **Build Flags:** `gcc -O2 -Wall -fopenmp -lm`.
-- **Repetitions:** Minimum of 3 repetitions reported to filter OS jitter.
+- **Repetitions:** Minimum of 3 repetitions reported on Tiers S and M (2 on L, 1 on XL) to filter OS jitter.
 
 ### Verification Gate Summary
-[PASTE VERIFICATION LINES FROM logs/tierS_p*.txt AND logs/tierM_p*.txt HERE]
+- `logs/tierS_p1.txt`: `verification: PASSED (max_err = 0.000e+00, c150_s=14400, c150_p=14400)`
+- `logs/tierS_p2.txt`: `verification: PASSED (max_err = 0.000e+00, c150_s=14400, c150_p=14400)`
+- `logs/tierS_p4.txt`: `verification: PASSED (max_err = 0.000e+00, c150_s=14400, c150_p=14400)`
+- `logs/tierS_p8.txt`: `verification: PASSED (max_err = 0.000e+00, c150_s=14400, c150_p=14400)`
+- `logs/tierM_p1.txt`: `verification: PASSED (max_err = 0.000e+00, c150_s=230400, c150_p=230400)`
+- `logs/tierM_p2.txt`: `verification: PASSED (max_err = 0.000e+00, c150_s=230400, c150_p=230400)`
+- `logs/tierM_p4.txt`: `verification: PASSED (max_err = 0.000e+00, c150_s=230400, c150_p=230400)`
+- `logs/tierM_p8.txt`: `verification: PASSED (max_err = 0.000e+00, c150_s=230400, c150_p=230400)`
+- `logs/tierL_p4.txt`: `verification: PASSED (max_err = 0.000e+00, c150_s=299850, c150_p=299850)`
+- `logs/tierXL_p4.txt`: `verification: PASSED (max_err = 0.000e+00, c150_s=1201666, c150_p=1201666)`
 
 ## A1.4 Characterization, Bandwidth & Amdahl Modeling (Owner: Member 3)
 ### Work & Memory Characterization Table
 
 | Tier | Grid | Steps (48h) | Cell Updates / Member | Measured T_serial (1 Member, 48h) | Projected Serial (16 Members, 48h) | Achieved Bandwidth (GB/s) |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **S** | 120x120 | 1,200 | 1.73e7 | [FILL] | [FILL] | [FILL] |
-| **M** | 480x480 | 5,232 | 1.21e9 | [FILL] | [FILL] | [FILL] |
-| **L** | 1200x1200 | 15,360 | 2.21e10 | [FILL] | [FILL] | [FILL] |
-| **XL** | 2400x2400 | 38,400 | 2.21e11 | [FILL] | [FILL] | [FILL] |
+| **S** | 120x120 | 1,200 | 1.73e7 | 0.074 s | 1.18 s (0.02 min) | 14.94 GB/s |
+| **M** | 480x480 | 5,232 | 1.21e9 | 4.448 s | 71.17 s (1.19 min) | 17.34 GB/s |
+| **L** | 1200x1200 | 15,360 | 2.21e10 | 75.456 s | 1207.30 s (20.12 min) | 18.76 GB/s |
+| **XL** | 2400x2400 | 38,400 | 2.21e11 | 785.664 s | 12570.62 s (209.51 min) | 18.02 GB/s |
 
 ### Roofline, Amdahl & Karp-Flatt Analysis
 - **Arithmetic Intensity:** ~18 FLOPs / 64 bytes = **0.28 FLOP/byte** (< 1), confirming SmogCast is **memory-bandwidth bound** on CPUs.
 - **Amdahl Bound:** With measured serial fraction r ≈ 0.02, S_max(4) = 3.77x and S_max(8) = 7.02x.
-- **Karp-Flatt Metric:** e = (1/S - 1/p)/(1 - 1/p) = `[FILL FROM CSV]`.
-- **Falsifiable Predictions (48h, M=16):** `[FILL WITH YOUR PROJECTED MINUTES FOR OPENMP, MPI, AND CUDA]`
+- **Karp-Flatt Metric (Tier M):** `e = (1/S - 1/p)/(1 - 1/p)` grows from **0.0506** (p=2, S=1.904) → **0.0661** (p=4, S=3.338) → **0.2102** (p=8, S=3.237). This sharp rise in `e` at 8 threads proves **DRAM memory-bandwidth saturation** (~17.3–18.8 GB/s ceiling) rather than code-level serial bottlenecks.
+- **Falsifiable Predictions (48h, M = 16 Ensemble):**
+  - **Tier M ($T_{\text{ser,16m}} = 1.19\text{ min}$):**
+    - **OpenMP (8 threads, S = 3.237):** $T_{\text{OMP,8}} = 1.186 / 3.237 = \mathbf{0.37\text{ min}}$ (passes R1 <= 60 min).
+    - **MPI (4 nodes x 8 cores = 32 cores, 16 members x 2 OpenMP threads):** $T_{\text{MPI,32}} \approx 1.186 / (16 \times 1.904) = \mathbf{0.04\text{ min}}$ (zero inter-node halo traffic).
+    - **CUDA (1 GPU @ 400 GB/s, 65% sustained efficiency):** $T_{\text{CUDA}} \approx 1.186 / ((400 / 17.34) \times 0.65) = \mathbf{0.08\text{ min}}$ (passes R6 <= 30 min).
+  - **Tier L ($T_{\text{ser,16m}} = 20.12\text{ min}$):**
+    - **OpenMP (4 threads, S = 2.013):** $T_{\text{OMP,4}} = 20.122 / 2.013 = \mathbf{10.00\text{ min}}$ (passes R1 <= 60 min).
+    - **MPI (4 nodes x 8 cores = 32 cores, 16 members x 2 OpenMP threads):** $T_{\text{MPI,32}} \approx 20.122 / (16 \times 1.904) = \mathbf{0.66\text{ min}}$.
+    - **CUDA (1 GPU @ 400 GB/s, 65% sustained efficiency):** $T_{\text{CUDA}} \approx 20.122 / ((400 / 18.76) \times 0.65) = \mathbf{1.45\text{ min}}$ (passes R6 <= 30 min).

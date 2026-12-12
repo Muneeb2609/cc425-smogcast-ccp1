@@ -1,0 +1,4 @@
+Tier X (2400x2400), hours=1, steps=800, reps=1
+Best T_serial = 16.368000 s | Bandwidth = 18.02 GB/s | PopExposure = 152.93 ug/m3
+Projected 48h x 16 members (Serial) = 12570.62 s (209.51 min)
+CSV_SERIAL,X,2400,800,16.368000,18.02,12570.62
