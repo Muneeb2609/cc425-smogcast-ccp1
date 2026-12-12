@@ -2,3 +2,7 @@ Tier S (120x120) | threads=4 | hours=48 | steps=1200
 verification: PASSED (max_err = 0.000e+00, c150_s=14400, c150_p=14400)
 T_serial = 0.085000 s | T_omp = 0.108000 s | Speedup = 0.79x | Eff = 0.20 | Karp-Flatt e = 1.3608
 CSV_OMP,S,4,120,0.085000,0.108000,0.787,0.197,1.3608
+Tier M (480x480) | threads=4 | hours=6 | steps=654
+verification: PASSED (max_err = 0.000e+00, c150_s=230400, c150_p=230400)
+T_serial = 0.643000 s | T_omp = 0.328000 s | Speedup = 1.96x | Eff = 0.49 | Karp-Flatt e = 0.3468
+CSV_OMP,M,4,480,0.643000,0.328000,1.960,0.490,0.3468
