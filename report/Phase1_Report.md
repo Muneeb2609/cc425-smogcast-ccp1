@@ -9,16 +9,18 @@
 5. **University Computing Center:** Enforces a strict node-hour fair-share cap and restricts GPU access to **30 minutes** of the 60-minute window.
 
 ### Measurable Acceptance Criteria (R1–R7)
-- **R1 (Timeliness):** Total wall-clock runtime <= 3600 s (60 min) starting at 6:00 PM.
-- **R2 (Resolution):** dx = 100 m (Tier L) near schools/urban core; dx = 250 m (Tier M) acceptable for regional district statistics.
-- **R3 (Uncertainty):** Ensemble size M >= 16 perturbed wind members to estimate P(C > 150 ug/m3) and P(C > 250 ug/m3).
-- **R4 (Correctness):** Parallel field matches serial baseline within max |C_par - C_ser| < 1e-11, with exact integer match on threshold cell counts.
-- **R6 (Resources):** GPU runtime <= 1800 s (30 min).
+- **R1 (Timeliness):** Total wall-clock time T_total = T_IO + T_compute + T_post <= 3600 s (60 min) starting at 6:00 PM.
+- **R2 (Spatial Resolution):** dx = 100 m (Tier L) near schools and urban core; dx = 250 m (Tier M) acceptable for regional district means.
+- **R3 (Uncertainty Quantification):** Ensemble size M >= 16 perturbed wind members to estimate P(C > 150 ug/m3) and P(C > 250 ug/m3).
+- **R4 (Numerical Correctness):** Parallel field matches serial baseline within max |C_par - C_ser| < 1e-11, with exact integer match on threshold cell counts.
+- **R5 (Scalability & Portability):** Must scale across shared-memory (OpenMP), distributed-memory (MPI), and GPU (CUDA) architectures without platform lock-in.
+- **R6 (Resource Cap):** GPU execution time T_CUDA <= 1800 s (30 min) per nightly run; CPU runs stay within fair-share node-hour limits.
+- **R7 (Reproducibility & Auditability):** Deterministic seed control per ensemble member and bit-reproducible hourly district summaries.
 
-### Justified Assumptions
-- **Ensemble Size (M=16):** Standard error scales as 1/sqrt(M); doubling M from 16 to 32 doubles compute cost for only a 29% error reduction, risking R1/R6 violations.
+### Justified Assumptions & Trade-Off Space
+- **Ensemble Size (M=16 vs. 32):** Standard error scales as 1/sqrt(M); doubling M from 16 to 32 doubles compute cost (2x) for only a 29% reduction in sampling error, violating R1/R6 at fine grids.
 - **Threshold Boundary Rounding (R4):** Cells within +/- 0.01 ug/m3 of 150 or 250 ug/m3 are flagged as borderline so floating-point reassociation cannot silently flip district closure calls.
-- **Nested Grid Strategy:** Running Tier L (100 m) over the 40x40 km Lahore urban core nested inside Tier M (250 m) for rural districts cuts cell updates by ~70% while preserving hotspot fidelity near schools.
+- **Resolution vs. Ensemble Trade-Off:** Fine grids (Tier L/XL) reduce numerical diffusion errors near schools (R2) but increase cell updates by (dx_coarse / dx_fine)^3 because explicit CFL stability halves dt whenever dx halves. Running Tier L (100 m) over the 40x40 km Lahore urban core nested inside Tier M (250 m) for rural districts cuts cell updates by ~70% while preserving school-level hotspot fidelity.
 
 ## A1.2 Dependence Analysis & Foster's Decomposition Design (Owner: Member 2)
 ### Dependence Analysis

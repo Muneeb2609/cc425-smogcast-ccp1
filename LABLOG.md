@@ -1,7 +1,14 @@
 # CC425 PDC — CCP-1 (SmogCast) Phase 1 Lab & Benchmark Log
 
 ## Hardware & Compiler Records
-[PASTE OUTPUT OF ./scripts/get_specs.sh FOR ALL 3 MEMBERS HERE]
+### Machine Specs — sheik (2026-12-12)
+- **OS / Kernel:** MINGW64_NT-10.0-26200 3.6.9-01d6c708.x86_64 x86_64
+- **Logical Processors:** 12
+- **Compiler:** gcc.exe (Rev5, Built by MSYS2 project) 16.1.0
+- **OpenMP Spec:** 202111
+- **L1 Cache Line:** 64 bytes
+
+[PASTE MEMBER 2 AND MEMBER 3 SPECS BELOW]
 
 ## Verification & Scaling Log
 
