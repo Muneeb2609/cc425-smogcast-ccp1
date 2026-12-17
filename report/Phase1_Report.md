@@ -70,16 +70,25 @@
 | **XL** | 2400×2400 | 38,400 | 2.21 × 10^11 | 570.288 s *(11.881 s × 48)* | 9124.61 s (152.08 min) | 26.31 GB/s |
 
 ### Roofline, Amdahl & Karp-Flatt Analysis
-• Arithmetic Intensity & Memory Bandwidth Roofline: Each cell update executes ~18 FLOPs while transferring ~64 bytes (5 stencil reads + S read + C_new write), giving AI = 18 / 64 = 0.28 FLOP/byte (< 1). Our measured stencil bandwidth saturates at 26.31–30.48 GB/s, proving SmogCast is memory-bandwidth bound on CPUs.
-• Amdahl Bound: On Tier S, per-hour host work (fill_source + set_ghosts) takes 61.7% of serial runtime, limiting OpenMP speedup at p=8 to 1.82x. On Tier M, stencil work dominates (69.3%), yielding 3.41x speedup at p=4 (85.3% efficiency) and 3.82x at p=8.
-• Karp-Flatt Metric (Tier M): e = (1/S - 1/p)/(1 - 1/p) shifts from 0.081 (p=2, S=1.85) -> 0.058 (p=4, S=3.41) -> 0.156 (p=8, S=3.82). The sharp jump in e at p=8 confirms DRAM bandwidth saturation at ~28 GB/s rather than code-level serial locks.
+Roofline, Amdahl & Karp-Flatt Analysis
+
+• Arithmetic Intensity & Memory Bandwidth Roofline:
+Each cell update executes ≈ 18 FLOPs while transferring ≈ 64 bytes (5 stencil reads + S read + C_new write), giving:
+\(\text{AI}=\frac{18}{64}=0.28\text{\ FLOP/byte}\quad (<1)\)
+Our measured stencil bandwidth saturates at 26.31–30.48 GB/s, proving SmogCast is memory-bandwidth bound on CPUs.
+• Amdahl Bound:
+On Tier S, per-hour host work (fill_source + set_ghosts) takes 61.7% of serial runtime, limiting OpenMP speedup at p = 8 to 1.82×. On Tier M, stencil work dominates (69.3%), yielding 3.41× speedup at p = 4 (85.3% efficiency) and 3.82× at p = 8.
+• Karp-Flatt Metric (Tier M):
+\(e=\frac{1/S-1/p}{1-1/p}\)
+e shifts from 0.081 (p = 2, S = 1.85) → 0.058 (p = 4, S = 3.41) → 0.156 (p = 8, S = 3.82). The sharp jump in e at p = 8 confirms DRAM bandwidth saturation at ≈ 28 GB/s rather than code-level serial locks.
 • Falsifiable Predictions (48h, M = 16 Ensemble):
-	• Tier M (T_ser,16m = 1.06 min):
-		• OpenMP (8 threads, S = 3.82): T_OMP,8 = 1.062 / 3.82 = 0.28 min (passes R1 <= 60 min).
-		• MPI (4 nodes x 8 cores = 32 cores, 16 members x 2 OpenMP threads): T_MPI,32 = 1.062 / (16 * 1.85) = 0.04 min.
-		• CUDA (1 GPU @ 400 GB/s, 65% sustained efficiency): T_CUDA = 1.062 / ((400 / 27.95) * 0.65) = 0.11 min (passes R6 <= 30 min).
-	• Tier L (T_ser,16m = 15.36 min):
-		• OpenMP (4 threads, S = 2.86): T_OMP,4 = 15.360 / 2.86 = 5.37 min (passes R1 <= 60 min).
-		• MPI (4 nodes x 8 cores = 32 cores, 16 members x 2 OpenMP threads): T_MPI,32 = 15.360 / (16 * 1.85) = 0.52 min.
-		• CUDA (1 GPU @ 400 GB/s, 65% sustained efficiency): T_CUDA = 15.360 / ((400 / 28.52) * 0.65) = 1.68 min (passes R6 <= 30 min).
-	• Tier XL (T_ser,16m = 152.08 min): Violates R1 in serial (152.1 min > 60 min) and violates R1 on a single 4-thread OpenMP node (77.2 min > 60 min), requiring MPI or CUDA (~15.4 min on 1 GPU, passing R6 <= 30 min).
+	• Tier M (\(T_{\text{ser}, 16m} = 1.06\text{ min}\)):
+		• OpenMP (8 threads, S = 3.82): \(T_{\text{OMP}, 8} = 1.062 / 3.82 = \mathbf{0.28\text{ min}}\) (passes R1 ≤ 60 min).
+		• MPI (4 nodes × 8 cores = 32 cores, 16 members × 2 OpenMP threads): \(T_{\text{MPI}, 32} = 1.062 / (16 \times 1.85) = \mathbf{0.04\text{ min}}\).
+		• CUDA (1 GPU @ 400 GB/s, 65% sustained efficiency): \(T_{\text{CUDA}} = 1.062 / ((400 / 27.95) \times 0.65) = \mathbf{0.11\text{ min}}\) (passes R6 ≤ 30 min).
+	• Tier L (\(T_{\text{ser}, 16m} = 15.36\text{ min}\)):
+		• OpenMP (4 threads, S = 2.86): \(T_{\text{OMP}, 4} = 15.360 / 2.86 = \mathbf{5.37\text{ min}}\) (passes R1 ≤ 60 min).
+		• MPI (4 nodes × 8 cores = 32 cores, 16 members × 2 OpenMP threads): \(T_{\text{MPI}, 32} = 15.360 / (16 \times 1.85) = \mathbf{0.52\text{ min}}\).
+		• CUDA (1 GPU @ 400 GB/s, 65% sustained efficiency): \(T_{\text{CUDA}} = 15.360 / ((400 / 28.52) \times 0.65) = \mathbf{1.68\text{ min}}\) (passes R6 ≤ 30 min).
+	• Tier XL (\(T_{\text{ser}, 16m} = 152.08\text{ min}\)):
+Violates R1 in serial (152.1 min > 60 min) and violates R1 on a single 4-thread OpenMP node (77.2 min > 60 min), requiring MPI or CUDA (≈ 15.4 min on 1 GPU, passing R6 ≤ 30 min).
