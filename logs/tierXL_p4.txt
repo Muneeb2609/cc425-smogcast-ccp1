@@ -1,4 +1,0 @@
-Tier X (2400x2400) | threads=4 | hours=1 | steps=800
-verification: PASSED (max_err = 0.000e+00, c150_s=1201666, c150_p=1201666)
-T_serial = 15.645000 s | T_omp = 9.117000 s | Speedup = 1.72x | Eff = 0.43 | Karp-Flatt e = 0.4437
-CSV_OMP,X,4,2400,15.645000,9.117000,1.716,0.429,0.4437
