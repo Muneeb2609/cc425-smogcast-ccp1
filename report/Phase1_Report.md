@@ -1,6 +1,6 @@
-# CC425 Parallel & Distributed Computing — CCP-1 (SmogCast) Phase 1 Report
+# CC425 Parallel & Distributed Computing — CCP-1 (SmogCast) Phase 1 Report (v1.1 Reference Verified)
 
-## A1.1 Problem Formulation (Owner: Member 1)
+## A1.1 Problem Formulation (Owner: Member 1 — Muneeb-ur-Rehman)
 ### Stakeholder Conflict Matrix
 1. **Air-Quality Cell (Client):** Requires a defensible 48-hour forecast with quantified uncertainty by 8:00 PM vs. finite compute budget.
 2. **School Education Dept:** Needs binary district closure decisions by 8:00 PM; false positives waste school days, conflicting with **Health Dept/Hospitals** who demand early warnings near clinics/schools at <= 100 m resolution.
@@ -12,82 +12,74 @@
 - **R1 (Timeliness):** Total wall-clock time T_total = T_IO + T_compute + T_post <= 3600 s (60 min) starting at 6:00 PM.
 - **R2 (Spatial Resolution):** dx = 100 m (Tier L) near schools and urban core; dx = 250 m (Tier M) acceptable for regional district means.
 - **R3 (Uncertainty Quantification):** Ensemble size M >= 16 perturbed wind members to estimate P(C > 150 ug/m3) and P(C > 250 ug/m3).
-- **R4 (Numerical Correctness):** Parallel field matches serial baseline within max |C_par - C_ser| < 1e-11, with exact integer match on threshold cell counts.
+- **R4 (Numerical Correctness):** Serial and parallel outputs pass `compare.py` within relative tolerance rtol = 1e-9 (achieved worst relative error 8.66e-13) and exact integer match on `prob_sum`.
 - **R5 (Scalability & Portability):** Must scale across shared-memory (OpenMP), distributed-memory (MPI), and GPU (CUDA) architectures without platform lock-in.
 - **R6 (Resource Cap):** GPU execution time T_CUDA <= 1800 s (30 min) per nightly run; CPU runs stay within fair-share node-hour limits.
-- **R7 (Reproducibility & Auditability):** Deterministic seed control per ensemble member and bit-reproducible hourly district summaries.
+- **R7 (Reproducibility & Auditability):** Deterministic seed control via `smog_common.h` and bit-reproducible end-of-hour 48h peak exceedance maps.
 
 ### Justified Assumptions & Trade-Off Space
-- **Ensemble Size (M=16 vs. 32):** Standard error scales as 1/sqrt(M); doubling M from 16 to 32 doubles compute cost (2x) for only a 29% reduction in sampling error, violating R1/R6 at fine grids.
-- **Threshold Boundary Rounding (R4):** Cells within +/- 0.01 ug/m3 of 150 or 250 ug/m3 are flagged as borderline so floating-point reassociation cannot silently flip district closure calls.
+- **Ensemble Size (M = 16 vs. 32):** Standard error scales as 1/sqrt(M); doubling M from 16 to 32 doubles compute cost (2x) for only a 29% reduction in sampling error, risking R1/R6 violations on fine grids.
+- **Threshold Boundary Rounding (R4):** Cells within +/- 1e-6 ug/m3 (`BAND = 1.0e-6`) of 150 or 250 ug/m3 are tracked in `border150` and `border250` so floating-point reassociation cannot silently invalidate district closure calls.
 - **Resolution vs. Ensemble Trade-Off:** Fine grids (Tier L/XL) reduce numerical diffusion errors near schools (R2) but increase cell updates by (dx_coarse / dx_fine)^3 because explicit CFL stability halves dt whenever dx halves. Running Tier L (100 m) over the 40x40 km Lahore urban core nested inside Tier M (250 m) for rural districts cuts cell updates by ~70% while preserving school-level hotspot fidelity.
 
-## A1.2 Dependence Analysis & Foster's Decomposition Design (Owner: Member 2)
+## A1.2 Dependence Analysis & Foster's Decomposition Design (Owner: Member 2 — Mubashir Hussain)
 ### Dependence Analysis
-- **Spatial Loop-Carried Dependences:** Updating C[i][j] reads 4 cardinal neighbors. In-place updates create Flow (RAW) and Anti (WAR) dependences. Double buffering (`C` read-only, `C_new` write-only, pointer swap after barrier) removes all intra-step spatial dependences.
-- **Temporal Dependence:** Step n+1 strictly depends on step n across all cells.
-- **Reduction Dependences:** Hourly district stats accumulate across (i,j), resolved via race-free OpenMP reductions (`reduction(+: ...)` and `reduction(max: ...)`).
+- **Spatial Loop-Carried Dependences:** Updating `C[j*(n+2)+i]` reads 4 cardinal neighbors `(i+-1, j+-1)`. In-place updates create Flow (RAW) and Anti (WAR) dependences. Double buffering (`C` read-only, `C_new` write-only, pointer swap after barrier) removes all intra-step spatial dependences.
+- **Temporal & Peak Dependences:** Step `s+1` strictly depends on step `s`. The 48-hour peak `peak[j-1][i-1]` is updated exclusively at the 48 end-of-hour fields (`h = 0..47`), preserving exact `prob_sum` equivalence.
+- **Reduction Dependences:** Hourly district sums/maxima and exposure accumulate across `(i, j)`, resolved via race-free OpenMP array reductions (`reduction(+: dsum[:9], ...)` and `reduction(max: dmax[:9])`).
 
 ### Foster's Four-Step Methodology
-1. **Partitioning:** Primitive tasks (e, i, j) for ensemble member e in [1, M] and grid cell (i,j).
-2. **Communication:** 1-cell halo (4 neighbors) per timestep n, plus global hourly reductions for 9 districts and top-20 hotspots.
+1. **Partitioning:** Primitive tasks `(m, i, j)` for ensemble member `m in [0, M-1]` and grid cell `(i, j)`.
+2. **Communication:** 1-cell ghost ring (4 neighbors; `CBG = 40.0` on W/S/N, `east_inflow(h)` on E) per step, plus global hourly reductions for 9 districts and end-of-run `prob_sum`.
 3. **Agglomeration:**
-   - *OpenMP:* Contiguous row strips (`#pragma omp parallel for` over `i`) for spatial cache-line locality.
-   - *MPI (Hypothesis):* 2D block decomposition minimizing perimeter-to-area halo traffic, or embarrassingly parallel ensemble distribution across ranks.
-   - *CUDA (Hypothesis):* 2D thread blocks (16x16) loading 18x18 tiles (with 1-cell halo) into `__shared__` memory.
-4. **Mapping:** `schedule(static)` across physical cores with `OMP_PROC_BIND=close` due to uniform per-cell work.
+   - *OpenMP:* Contiguous row strips along `j` (`#pragma omp parallel for` over `j`, keeping inner loop `i` contiguous in memory) for L1 cache-line locality.
+   - *MPI (Hypothesis):* Row-block (`nloc x n`) or 2D block decomposition with halo exchange before every step, or embarrassingly parallel ensemble distribution across ranks.
+   - *CUDA (Hypothesis):* 2D thread blocks (16x16) loading 18x18 tiles (including 1-cell ghost halo) into `__shared__` memory.
+4. **Mapping:** `schedule(static)` across physical cores with `OMP_PROC_BIND=close` due to uniform per-cell arithmetic cost.
 
 ### Rejected Alternatives
 - **In-place Gauss-Seidel update:** Rejected due to diagonal wavefront dependence that serializes row-parallel loops and alters numerical convergence.
 - **`schedule(dynamic, 1)`:** Rejected because uniform grid work makes atomic queue overhead counterproductive.
 
-## A1.3 Verified Serial Baseline & Methodology (Owner: Member 3)
+## A1.3 Verified Serial Baseline & Methodology (Owner: Member 3 — Abdullah Shafiq)
 ### Platform & Compiler Specifications
-- **Host / Owner:** PC (Abdullah Shafiq — Member 3, `f2023266460`, 2026-12-13)
-- **OS / Kernel:** MINGW64_NT-10.0-26300 3.6.12-50c44b7c.x86_64 x86_64
-- **Logical Processors:** 12
-- **Compiler:** gcc.exe (Rev7, Built by MSYS2 project) 16.2.0
-- **OpenMP Spec:** 202111
-- **L1 Cache Line:** 64 bytes
+- **Host:** PC (12 Logical Processors, 64-byte L1 cache line)
+- **OS / Kernel:** MINGW64_NT-10.0-26200 3.6.9-01d6c708.x86_64 x86_64
+- **Compiler & Flags:** `gcc -O2 -std=c11 -Wall -fopenmp -lm` (GCC 16.1.0, OpenMP `202111`)
 
-### Measurement Methodology
-- **Timed Region:** Strictly the time-stepping compute loop and hourly reductions (excluding `malloc` and synthetic initialization).
-- **Timer & Resolution:** Wall-clock `omp_get_wtime()` (~10^-7 s resolution).
-- **Build Flags:** `gcc -O2 -Wall -fopenmp -lm`.
-- **Repetitions:** Minimum of 3 repetitions reported on Tiers S and M (2 on L, 1 on XL) to filter OS jitter.
+### Measurement Methodology & Phase Timing Breakdown (v1.1 Spec)
+- **Timed Regions:** Total runtime broken down into Stencil kernel, Per-hour host work (`wind`, `fill_source`, `set_ghosts`), and Hourly statistics + `write_stats` I/O via `omp_get_wtime()`.
+- **Repetitions:** 5 repetitions on Tiers S, M, L (3 on XL), reporting both **minimum** and **median** wall-clock times.
+- **Serial Phase Breakdown (Min / Median):**
+  - **Tier S (`n=120, M=32, 48h`):** Min = **3.578 s**, Median = **3.680 s** (Stencil: 1.161 s [32.4%], Host source/ghosts: 2.208 s [61.7%], Stats/IO: 0.206 s [5.8%]).
+  - **Tier M (`n=480, M=4, 48h`):** Min = **15.926 s**, Median = **18.976 s** (Stencil: 11.041 s [69.3%], Host source/ghosts: 4.461 s [28.0%], Stats/IO: 0.419 s [2.6%]).
 
-### Verification Gate Summary
-- `logs/tierS_p1.txt`: `verification: PASSED (max_err = 0.000e+00, c150_s=14400, c150_p=14400)`
-- `logs/tierS_p2.txt`: `verification: PASSED (max_err = 0.000e+00, c150_s=14400, c150_p=14400)`
-- `logs/tierS_p4.txt`: `verification: PASSED (max_err = 0.000e+00, c150_s=14400, c150_p=14400)`
-- `logs/tierS_p8.txt`: `verification: PASSED (max_err = 0.000e+00, c150_s=14400, c150_p=14400)`
-- `logs/tierM_p1.txt`: `verification: PASSED (max_err = 0.000e+00, c150_s=230400, c150_p=230400)`
-- `logs/tierM_p2.txt`: `verification: PASSED (max_err = 0.000e+00, c150_s=230400, c150_p=230400)`
-- `logs/tierM_p4.txt`: `verification: PASSED (max_err = 0.000e+00, c150_s=230400, c150_p=230400)`
-- `logs/tierM_p8.txt`: `verification: PASSED (max_err = 0.000e+00, c150_s=230400, c150_p=230400)`
-- `logs/tierL_p4.txt`: `verification: PASSED (max_err = 0.000e+00, c150_s=299850, c150_p=299850)`
-- `logs/tierXL_p4.txt`: `verification: PASSED (max_err = 0.000e+00, c150_s=1201666, c150_p=1201666)`
+### Official Reference Verification Summary (`scripts/compare.py`)
+- **Serial Tier S (`ref_S_n120_M32.txt`):** `rows: 1536, rtol 1e-09 | prob_sum: yours 212270, reference 212270 | RESULT: PASS`
+- **Serial Tier M (`ref_M_n480_M4.txt`):** `rows: 192, rtol 1e-09 | prob_sum: yours 468429, reference 468429 | RESULT: PASS`
+- **OpenMP Tier S & M (`p = 1, 2, 4, 8`):** All 8 runs achieved **`RESULT: PASS`** (`worst relative error = 8.66e-13`, exact `prob_sum` `212270` and `468429`).
 
-## A1.4 Characterization, Bandwidth & Amdahl Modeling (Owner: Member 3)
-### Work & Memory Characterization Table
+## A1.4 Characterization, Bandwidth & Amdahl Modeling (Owner: Member 3 — Abdullah Shafiq)
+### Work & Memory Characterization Table (v1.1 Official Generator)
 
-| Tier | Grid | Steps (48h) | Cell Updates / Member | Measured T_serial (1 Member, 48h) | Projected Serial (16 Members, 48h) | Achieved Bandwidth (GB/s) |
+| Tier | Grid (n) | Steps (48h) | Cell Updates / Member | Measured T_serial (1 Member, 48h) | Projected Serial (16 Members, 48h) | Achieved Stencil Bandwidth (GB/s) |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **S** | 120x120 | 1,200 | 1.73e7 | 0.074 s | 1.18 s (0.02 min) | 14.94 GB/s |
-| **M** | 480x480 | 5,232 | 1.21e9 | 4.448 s | 71.17 s (1.19 min) | 17.34 GB/s |
-| **L** | 1200x1200 | 15,360 | 2.21e10 | 75.456 s | 1207.30 s (20.12 min) | 18.76 GB/s |
-| **XL** | 2400x2400 | 38,400 | 2.21e11 | 785.664 s | 12570.62 s (209.51 min) | 18.02 GB/s |
+| **S** | 120×120 | 1,200 | 1.73 × 10^7 | 0.1118 s *(3.578 s / 32)* | 1.79 s (0.03 min) | 30.48 GB/s |
+| **M** | 480×480 | 5,232 | 1.21 × 10^9 | 3.9815 s *(15.926 s / 4)* | 63.70 s (1.06 min) | 27.95 GB/s |
+| **L** | 1200×1200 | 15,360 | 2.21 × 10^10 | 57.600 s *(1.200 s × 48)* | 921.60 s (15.36 min) | 28.52 GB/s |
+| **XL** | 2400×2400 | 38,400 | 2.21 × 10^11 | 570.288 s *(11.881 s × 48)* | 9124.61 s (152.08 min) | 26.31 GB/s |
 
 ### Roofline, Amdahl & Karp-Flatt Analysis
-- **Arithmetic Intensity:** ~18 FLOPs / 64 bytes = **0.28 FLOP/byte** (< 1), confirming SmogCast is **memory-bandwidth bound** on CPUs.
-- **Amdahl Bound:** With measured serial fraction r ≈ 0.02, S_max(4) = 3.77x and S_max(8) = 7.02x.
-- **Karp-Flatt Metric (Tier M):** `e = (1/S - 1/p)/(1 - 1/p)` grows from **0.0506** (p=2, S=1.904) → **0.0661** (p=4, S=3.338) → **0.2102** (p=8, S=3.237). This sharp rise in `e` at 8 threads proves **DRAM memory-bandwidth saturation** (~17.3–18.8 GB/s ceiling) rather than code-level serial bottlenecks.
-- **Falsifiable Predictions (48h, M = 16 Ensemble):**
-  - **Tier M ($T_{\text{ser,16m}} = 1.19\text{ min}$):**
-    - **OpenMP (8 threads, S = 3.237):** $T_{\text{OMP,8}} = 1.186 / 3.237 = \mathbf{0.37\text{ min}}$ (passes R1 <= 60 min).
-    - **MPI (4 nodes x 8 cores = 32 cores, 16 members x 2 OpenMP threads):** $T_{\text{MPI,32}} \approx 1.186 / (16 \times 1.904) = \mathbf{0.04\text{ min}}$ (zero inter-node halo traffic).
-    - **CUDA (1 GPU @ 400 GB/s, 65% sustained efficiency):** $T_{\text{CUDA}} \approx 1.186 / ((400 / 17.34) \times 0.65) = \mathbf{0.08\text{ min}}$ (passes R6 <= 30 min).
-  - **Tier L ($T_{\text{ser,16m}} = 20.12\text{ min}$):**
-    - **OpenMP (4 threads, S = 2.013):** $T_{\text{OMP,4}} = 20.122 / 2.013 = \mathbf{10.00\text{ min}}$ (passes R1 <= 60 min).
-    - **MPI (4 nodes x 8 cores = 32 cores, 16 members x 2 OpenMP threads):** $T_{\text{MPI,32}} \approx 20.122 / (16 \times 1.904) = \mathbf{0.66\text{ min}}$.
-    - **CUDA (1 GPU @ 400 GB/s, 65% sustained efficiency):** $T_{\text{CUDA}} \approx 20.122 / ((400 / 18.76) \times 0.65) = \mathbf{1.45\text{ min}}$ (passes R6 <= 30 min).
+• Arithmetic Intensity & Memory Bandwidth Roofline: Each cell update executes ~18 FLOPs while transferring ~64 bytes (5 stencil reads + S read + C_new write), giving AI = 18 / 64 = 0.28 FLOP/byte (< 1). Our measured stencil bandwidth saturates at 26.31–30.48 GB/s, proving SmogCast is memory-bandwidth bound on CPUs.
+• Amdahl Bound: On Tier S, per-hour host work (fill_source + set_ghosts) takes 61.7% of serial runtime, limiting OpenMP speedup at p=8 to 1.82x. On Tier M, stencil work dominates (69.3%), yielding 3.41x speedup at p=4 (85.3% efficiency) and 3.82x at p=8.
+• Karp-Flatt Metric (Tier M): e = (1/S - 1/p)/(1 - 1/p) shifts from 0.081 (p=2, S=1.85) -> 0.058 (p=4, S=3.41) -> 0.156 (p=8, S=3.82). The sharp jump in e at p=8 confirms DRAM bandwidth saturation at ~28 GB/s rather than code-level serial locks.
+• Falsifiable Predictions (48h, M = 16 Ensemble):
+	• Tier M (T_ser,16m = 1.06 min):
+		• OpenMP (8 threads, S = 3.82): T_OMP,8 = 1.062 / 3.82 = 0.28 min (passes R1 <= 60 min).
+		• MPI (4 nodes x 8 cores = 32 cores, 16 members x 2 OpenMP threads): T_MPI,32 = 1.062 / (16 * 1.85) = 0.04 min.
+		• CUDA (1 GPU @ 400 GB/s, 65% sustained efficiency): T_CUDA = 1.062 / ((400 / 27.95) * 0.65) = 0.11 min (passes R6 <= 30 min).
+	• Tier L (T_ser,16m = 15.36 min):
+		• OpenMP (4 threads, S = 2.86): T_OMP,4 = 15.360 / 2.86 = 5.37 min (passes R1 <= 60 min).
+		• MPI (4 nodes x 8 cores = 32 cores, 16 members x 2 OpenMP threads): T_MPI,32 = 15.360 / (16 * 1.85) = 0.52 min.
+		• CUDA (1 GPU @ 400 GB/s, 65% sustained efficiency): T_CUDA = 15.360 / ((400 / 28.52) * 0.65) = 1.68 min (passes R6 <= 30 min).
+	• Tier XL (T_ser,16m = 152.08 min): Violates R1 in serial (152.1 min > 60 min) and violates R1 on a single 4-thread OpenMP node (77.2 min > 60 min), requiring MPI or CUDA (~15.4 min on 1 GPU, passing R6 <= 30 min).

@@ -1,0 +1,2 @@
+SERIAL n=2400 M=1 hours=1 reps=3 | min=11.881000 s median=12.013000 s | stencil=11.211000 s host=0.580000 s stats=0.054000 s | Stencil_BW=26.31 GB/s
+CSV_SER,2400,1,1,3,11.881000,12.013000,11.211000,0.580000,0.054000,26.31

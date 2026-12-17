@@ -1,0 +1,3 @@
+rows: reference 1536, yours 1536; rtol 1e-09
+prob_sum: yours 212270, reference 212270
+RESULT: PASS
